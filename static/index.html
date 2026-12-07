@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Infinall2Api — Account Pool</title>
+<style>
+  :root {
+    --bg: #0b0f14; --card: #11161d; --card-2: #161c24; --border: #1f2937;
+    --text: #e5e7eb; --muted: #9ca3af; --green: #22c55e; --green-dark: #16a34a;
+    --red: #ef4444; --yellow: #eab308;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
+  a { color: inherit; text-decoration: none; }
+  .nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; border-bottom: 1px solid var(--border); background: var(--bg); }
+  .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.3px; }
+  .nav-links { display: flex; gap: 8px; }
+  .nav-links a { padding: 6px 14px; border-radius: 999px; color: var(--muted); font-size: 13px; }
+  .nav-links a.active { background: rgba(34, 197, 94, 0.15); color: var(--green); font-weight: 500; }
+  .badge { background: var(--card-2); border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; font-size: 12px; color: var(--muted); }
+  .container { max-width: 1240px; margin: 28px auto; padding: 0 24px; }
+  .header-row { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+  .subtitle { color: var(--muted); font-size: 13px; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { background: var(--card-2); border: 1px solid var(--border); color: var(--text); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 500; }
+  .btn:hover { border-color: #374151; }
+  .btn-primary { background: var(--green-dark); border-color: var(--green-dark); color: #fff; }
+  .btn-primary:hover { background: var(--green); }
+  .btn-danger { color: var(--red); }
+  .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 24px; }
+  .stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .stat-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 8px; }
+  .stat-val { font-size: 24px; font-weight: 700; }
+  .stat-val.green { color: var(--green); }
+  .filters { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .pill { padding: 5px 12px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); color: var(--muted); font-size: 12px; cursor: pointer; }
+  .pill.active { background: var(--green-dark); border-color: var(--green-dark); color: #fff; }
+  .table-wrap { background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); }
+  th { font-size: 11px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.5px; font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  .status-badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 500; }
+  .st-active { background: rgba(34, 197, 94, 0.15); color: var(--green); }
+  .st-expired { background: rgba(239, 68, 68, 0.15); color: var(--red); }
+  .st-cooling { background: rgba(234, 179, 8, 0.15); color: var(--yellow); }
+  .st-disabled { background: rgba(156, 163, 175, 0.15); color: var(--muted); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  .modal-bg { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); align-items: center; justify-content: center; z-index: 50; }
+  .modal-bg.open { display: flex; }
+  .modal { background: var(--card); border: 1px solid var(--border); border-radius: 12px; width: 100%; max-width: 480px; padding: 22px; }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .modal-tabs { display: flex; gap: 8px; margin: 14px 0; }
+  .tab-btn { padding: 6px 14px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--border); color: var(--muted); cursor: pointer; font-size: 13px; }
+  .tab-btn.active { background: var(--green-dark); border-color: var(--green-dark); color: #fff; }
+  textarea, input, select { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 12px; }
+  .note-box { background: rgba(234, 179, 8, 0.08); border: 1px solid rgba(234, 179, 8, 0.3); color: #fde68a; padding: 12px; border-radius: 8px; font-size: 12px; line-height: 1.5; margin-bottom: 14px; }
+  .switch { position: relative; display: inline-block; width: 34px; height: 18px; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; cursor: pointer; inset: 0; background: #374151; border-radius: 999px; transition: .2s; }
+  .slider:before { position: absolute; content: ""; height: 12px; width: 12px; left: 3px; bottom: 3px; background: white; border-radius: 50%; transition: .2s; }
+  input:checked + .slider { background: var(--green-dark); }
+  input:checked + .slider:before { transform: translateX(16px); }
+</style>
+</head>
+<body>
+  <nav class="nav">
+    <div class="brand">Infinall2Api</div>
+    <div class="nav-links">
+      <a href="/" class="active">Account Pool</a>
+      <a href="/proxies.html">Proxies</a>
+      <a href="/settings.html">Settings</a>
+    </div>
+    <div class="badge">v1.0.0</div>
+  </nav>
+
+  <div class="container">
+    <div class="header-row">
+      <div>
+        <h1>Account Pool</h1>
+        <div class="subtitle">Multi-account rotation · automatic failover · rotating refresh_token persistence</div>
+      </div>
+      <div class="actions">
+        <button class="btn" onclick="exportAccounts()">Export</button>
+        <button class="btn" onclick="refreshAll()">Refresh all</button>
+        <button class="btn btn-primary" onclick="openModal()">+ Add</button>
+      </div>
+    </div>
+
+    <div class="grid-4">
+      <div class="stat-card"><div class="stat-label">Total Accounts</div><div class="stat-val" id="st-total">0</div></div>
+      <div class="stat-card"><div class="stat-label">Healthy (Active)</div><div class="stat-val green" id="st-active">0</div></div>
+      <div class="stat-card"><div class="stat-label">Expired / Cooling</div><div class="stat-val" id="st-expired">0</div></div>
+      <div class="stat-card"><div class="stat-label">Disabled</div><div class="stat-val" id="st-disabled">0</div></div>
+    </div>
+
+    <div class="filters">
+      <button class="pill active" onclick="setFilter('all', this)">All</button>
+      <button class="pill" onclick="setFilter('active', this)">Active</button>
+      <button class="pill" onclick="setFilter('expired', this)">Expired</button>
+      <button class="pill" onclick="setFilter('disabled', this)">Disabled</button>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Credential / Account</th>
+            <th>Status</th>
+            <th>Strikes</th>
+            <th>Proxy</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="acc-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="add-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Add account</h3>
+        <button class="btn" style="padding:4px 10px" onclick="closeModal()">✕</button>
+      </div>
+      <div class="subtitle">Paste refresh_token credentials, one per line.</div>
+
+      <div id="panel-paste" style="margin-top:14px">
+        <textarea id="paste-lines" rows="5" placeholder="Paste refresh_token values, one per line"></textarea>
+        <div style="display:flex; gap:8px; justify-content:flex-end">
+          <button class="btn" onclick="closeModal()">Cancel</button>
+          <button class="btn btn-primary" onclick="submitPaste()">Import</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+let accounts = [];
+let currentFilter = 'all';
+
+async function load() {
+  const res = await fetch('/api/accounts');
+  accounts = await res.json();
+  render();
+}
+
+function setFilter(f, el) {
+  currentFilter = f;
+  document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+  el.classList.add('active');
+  render();
+}
+
+function render() {
+  document.getElementById('st-total').textContent = accounts.length;
+  document.getElementById('st-active').textContent = accounts.filter(a => a.enabled && a.status === 'active').length;
+  document.getElementById('st-expired').textContent = accounts.filter(a => a.status === 'expired' || a.status === 'cooling').length;
+  document.getElementById('st-disabled').textContent = accounts.filter(a => !a.enabled).length;
+
+  const list = accounts.filter(a => {
+    if (currentFilter === 'all') return true;
+    if (currentFilter === 'disabled') return !a.enabled;
+    return a.enabled && a.status === currentFilter;
+  });
+
+  const tbody = document.getElementById('acc-body');
+  if (!list.length) {
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:28px">No accounts</td></tr>';
+    return;
+  }
+  tbody.innerHTML = list.map(a => {
+    const stClass = !a.enabled ? 'st-disabled' : (a.status === 'active' ? 'st-active' : (a.status === 'cooling' ? 'st-cooling' : 'st-expired'));
+    const stText = !a.enabled ? 'Disabled' : a.status;
+    return `<tr>
+      <td><div><b>${a.email || a.id}</b></div><div class="mono">${a.token_preview || 'JWT'}</div></td>
+      <td><span class="status-badge ${stClass}">${stText}</span></td>
+      <td>${a.strikes || 0} / 3</td>
+      <td class="mono">${a.proxy_id || 'direct'}</td>
+      <td style="display:flex;gap:8px;align-items:center">
+        <button class="btn" style="padding:4px 8px" onclick="refreshOne('${a.id}')">↻</button>
+        <button class="btn btn-danger" style="padding:4px 8px" onclick="delOne('${a.id}')">🗑</button>
+        <label class="switch"><input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="toggleOne('${a.id}', this.checked)"><span class="slider"></span></label>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function openModal() { document.getElementById('add-modal').classList.add('open'); }
+function closeModal() { document.getElementById('add-modal').classList.remove('open'); }
+function switchTab(t) {
+  document.getElementById('tab-oauth').classList.toggle('active', t === 'oauth');
+  document.getElementById('tab-paste').classList.toggle('active', t === 'paste');
+  document.getElementById('panel-oauth').style.display = t === 'oauth' ? 'block' : 'none';
+  document.getElementById('panel-paste').style.display = t === 'paste' ? 'block' : 'none';
+}
+
+async function submitOAuth() {
+  const email = document.getElementById('oauth-email').value.trim();
+  const token = document.getElementById('oauth-token').value.trim();
+  if (!token) return alert('Paste refresh_token first');
+  await fetch('/api/accounts', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: [{ email, refresh_token: token }] }) });
+  document.getElementById('oauth-token').value = '';
+  closeModal();
+  load();
+}
+
+async function submitPaste() {
+  const lines = document.getElementById('paste-lines').value.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!lines.length) return;
+  await fetch('/api/accounts', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: lines.map(t => ({ refresh_token: t })) }) });
+  document.getElementById('paste-lines').value = '';
+  closeModal();
+  load();
+}
+
+async function refreshOne(id) { await fetch(`/api/accounts/${id}/refresh`, { method: 'POST' }); load(); }
+async function refreshAll() { await fetch('/api/accounts/refresh_all', { method: 'POST' }); load(); }
+async function delOne(id) { if (!confirm('Delete account?')) return; await fetch(`/api/accounts/${id}`, { method: 'DELETE' }); load(); }
+async function toggleOne(id, enabled) { await fetch(`/api/accounts/${id}`, { method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ enabled }) }); load(); }
+function exportAccounts() { window.location.href = '/api/accounts/export'; }
+
+load();
+</script>
+</body>
+</html>

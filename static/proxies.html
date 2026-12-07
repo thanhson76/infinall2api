@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Infinall2Api — Proxies</title>
+<style>
+  :root { --bg: #0b0f14; --card: #11161d; --card-2: #161c24; --border: #1f2937; --text: #e5e7eb; --muted: #9ca3af; --green: #22c55e; --green-dark: #16a34a; --red: #ef4444; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
+  a { color: inherit; text-decoration: none; }
+  .nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; border-bottom: 1px solid var(--border); }
+  .brand { font-weight: 700; font-size: 16px; }
+  .nav-links { display: flex; gap: 8px; }
+  .nav-links a { padding: 6px 14px; border-radius: 999px; color: var(--muted); font-size: 13px; }
+  .nav-links a.active { background: rgba(34, 197, 94, 0.15); color: var(--green); font-weight: 500; }
+  .badge { background: var(--card-2); border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; font-size: 12px; color: var(--muted); }
+  .container { max-width: 1240px; margin: 28px auto; padding: 0 24px; }
+  .header-row { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; }
+  h1 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+  .subtitle { color: var(--muted); font-size: 13px; }
+  .btn { background: var(--card-2); border: 1px solid var(--border); color: var(--text); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  .btn-primary { background: var(--green-dark); border-color: var(--green-dark); color: #fff; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  input { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+  .line-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; background: var(--bg); }
+</style>
+</head>
+<body>
+  <nav class="nav">
+    <div class="brand">Infinall2Api</div>
+    <div class="nav-links">
+      <a href="/">Account Pool</a>
+      <a href="/proxies.html" class="active">Proxies</a>
+      <a href="/settings.html">Settings</a>
+    </div>
+    <div class="badge">v1.0.0</div>
+  </nav>
+
+  <div class="container">
+    <div class="header-row">
+      <div>
+        <h1>Proxy Settings</h1>
+        <div class="subtitle">Centralized management of HTTP egress lines — bind per account or rotate in the pool</div>
+      </div>
+      <div style="display:flex; gap:8px">
+        <button class="btn" onclick="testEgress()">Test current line</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="subtitle" style="margin-bottom:6px">Current server egress</div>
+      <div id="egress-ip" style="font-size:16px; font-weight:600">Checking...</div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; margin-bottom:12px">
+          <b>Proxy lines</b>
+          <span class="badge" id="line-count">0 lines</span>
+        </div>
+        <div id="proxy-list"></div>
+        <div style="display:flex; gap:8px; margin-top:12px">
+          <input type="text" id="new-proxy" placeholder="http://user:pass@host:port" style="margin-bottom:0">
+          <button class="btn btn-primary" onclick="addProxy()">+ Add</button>
+        </div>
+      </div>
+      <div class="card">
+        <b style="display:block; margin-bottom:10px">Connection format</b>
+        <div class="mono" style="line-height:2">
+          <div>HTTP: http://host:port</div>
+          <div>AUTH: http://user:pass@host:port</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+async function testEgress() {
+  document.getElementById('egress-ip').textContent = 'Checking...';
+  const res = await fetch('/api/proxies/egress');
+  const data = await res.json();
+  document.getElementById('egress-ip').textContent = data.ip ? `${data.ip} (${data.latency_ms}ms)` : (data.error || 'Unavailable');
+}
+
+async function loadProxies() {
+  const res = await fetch('/api/proxies');
+  const list = await res.json();
+  document.getElementById('line-count').textContent = `${list.length} lines`;
+  const el = document.getElementById('proxy-list');
+  if (!list.length) {
+    el.innerHTML = '<div style="color:var(--muted); padding:20px; text-align:center">No proxy lines yet</div>';
+    return;
+  }
+  el.innerHTML = list.map(p => `<div class="line-item"><span class="mono">${p.url}</span><button class="btn" style="padding:4px 8px;color:var(--red)" onclick="delProxy('${p.id}')">🗑</button></div>`).join('');
+}
+
+async function addProxy() {
+  const url = document.getElementById('new-proxy').value.trim();
+  if (!url) return;
+  await fetch('/api/proxies', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ url }) });
+  document.getElementById('new-proxy').value = '';
+  loadProxies();
+}
+
+async function delProxy(id) {
+  await fetch(`/api/proxies/${id}`, { method: 'DELETE' });
+  loadProxies();
+}
+
+testEgress();
+loadProxies();
+</script>
+</body>
+</html>

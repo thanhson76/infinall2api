@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Infinall2Api — Settings</title>
+<style>
+  :root { --bg: #0b0f14; --card: #11161d; --card-2: #161c24; --border: #1f2937; --text: #e5e7eb; --muted: #9ca3af; --green: #22c55e; --green-dark: #16a34a; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
+  a { color: inherit; text-decoration: none; }
+  .nav { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px; border-bottom: 1px solid var(--border); }
+  .brand { font-weight: 700; font-size: 16px; }
+  .nav-links { display: flex; gap: 8px; }
+  .nav-links a { padding: 6px 14px; border-radius: 999px; color: var(--muted); font-size: 13px; }
+  .nav-links a.active { background: rgba(34, 197, 94, 0.15); color: var(--green); font-weight: 500; }
+  .badge { background: var(--card-2); border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; font-size: 12px; color: var(--muted); }
+  .container { max-width: 1000px; margin: 28px auto; padding: 0 24px; }
+  h1 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-bottom: 24px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  input { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
+  .btn-primary { background: var(--green-dark); border: none; color: #fff; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: 500; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--green); line-height: 1.8; }
+</style>
+</head>
+<body>
+  <nav class="nav">
+    <div class="brand">Infinall2Api</div>
+    <div class="nav-links">
+      <a href="/">Account Pool</a>
+      <a href="/proxies.html">Proxies</a>
+      <a href="/settings.html" class="active">Settings</a>
+    </div>
+    <div class="badge">v1.0.0</div>
+  </nav>
+
+  <div class="container">
+    <h1>Settings</h1>
+    <div class="subtitle">Runtime configuration — applied without a restart</div>
+
+    <div class="grid-2">
+      <div class="card">
+        <b style="display:block; margin-bottom:14px">Authentication</b>
+        <label>Gateway API key (bridge_key)</label>
+        <input type="text" id="bridge-key" placeholder="Bearer key for /v1/chat/completions">
+        <button class="btn-primary" onclick="saveSettings()">Save</button>
+      </div>
+      <div class="card">
+        <b style="display:block; margin-bottom:14px">Usage notes</b>
+        <div class="mono">
+          <div>• OpenAI: http://127.0.0.1:18612/v1/chat/completions</div>
+          <div>• Models: http://127.0.0.1:18612/v1/models</div>
+          <div>• Health: http://127.0.0.1:18612/healthz</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+async function loadSettings() {
+  const res = await fetch('/api/settings');
+  const data = await res.json();
+  document.getElementById('bridge-key').value = data.bridge_key || '';
+}
+async function saveSettings() {
+  const bridge_key = document.getElementById('bridge-key').value.trim();
+  await fetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ bridge_key }) });
+  alert('Saved');
+}
+loadSettings();
+</script>
+</body>
+</html>
