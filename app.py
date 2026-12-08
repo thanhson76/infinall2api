@@ -20,6 +20,19 @@ if not os.path.exists(_CFG_PATH):
     os.chmod(_CFG_PATH, 0o600)
 CFG = json.load(open(_CFG_PATH, encoding="utf-8"))
 BRIDGE_KEY = CFG.get("bridge_key", "")
+# Panel auto-login (2026-12-08, user request: never type the key).
+# config.json already auto-creates bridge_key on first run; the panel no
+# longer asks for it. When the server serves a panel page it sets an
+# HttpOnly SameSite=Strict session cookie with this token, which is
+# generated fresh in memory on every start and never written to disk.
+# check_key() accepts it as an alternative to Bearer <bridge_key>, so the
+# same-origin panel works with no prompt, while /v1/* and any other
+# client still need the Bearer key. Localhost only (bind 127.0.0.1, no
+# CORS), so the cookie is only ever sent to this same origin; cross-site
+# JSON calls are stopped by the CORS preflight, and the cookie is
+# SameSite=Strict. The old prompt + localStorage key remain as a fallback
+# in the UI for a stale page after a restart.
+_UI_SESSION = secrets.token_urlsafe(32)
 CRED_PATH = CFG.get("credential_path", os.path.expanduser("~/dahl/infinall/credential.json"))
 APP_API = "https://app.infinall.ai/api/v1"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -363,11 +376,22 @@ def split_messages(messages, tool_preamble=""):
 app = FastAPI(title="infinall-bridge")
 
 def check_key(req: Request):
+    # Panel auto-login: a SameSite=Strict session cookie set by the server
+    # when it served the panel page. Same trust boundary as the panel
+    # itself (localhost only, no CORS); never accepted from another origin.
+    sess = req.cookies.get("bridge_session", "")
+    if sess and secrets.compare_digest(sess, _UI_SESSION):
+        return None
     if BRIDGE_KEY:
         auth = req.headers.get("authorization", "")
         if auth != "Bearer " + BRIDGE_KEY:
             return JSONResponse({"error": {"message": "invalid bridge key", "type": "auth_error"}}, status_code=401)
     return None
+
+def _ui_response(path):
+    resp = FileResponse(path)
+    resp.set_cookie("bridge_session", _UI_SESSION, httponly=True, samesite="strict", path="/")
+    return resp
 
 def _mask_key(key):
     # Never return the full bridge_key over an API: only a preview.
@@ -765,15 +789,15 @@ async def api_auth_verify(req: Request):
 
 @app.get("/")
 def ui_index():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    return _ui_response(os.path.join(STATIC_DIR, "index.html"))
 
 @app.get("/proxies.html")
 def ui_proxies():
-    return FileResponse(os.path.join(STATIC_DIR, "proxies.html"))
+    return _ui_response(os.path.join(STATIC_DIR, "proxies.html"))
 
 @app.get("/settings.html")
 def ui_settings():
-    return FileResponse(os.path.join(STATIC_DIR, "settings.html"))
+    return _ui_response(os.path.join(STATIC_DIR, "settings.html"))
 
 @app.get("/api/accounts")
 def api_list_accounts(req: Request):

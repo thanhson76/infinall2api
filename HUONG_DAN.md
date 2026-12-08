@@ -31,7 +31,7 @@ python app.py
 
 ## 3. Thêm tài khoản vào Account Pool
 
-Lần đầu mở panel, trình duyệt sẽ hỏi `bridge_key` (chỉ lưu trong tab đang mở, đóng tab là mất) — đây là cùng key dùng cho client OpenAI, vì mọi API quản lý `/api/*` đều yêu cầu `Authorization: Bearer <bridge_key>`.
+Mở panel ở `http://127.0.0.1:18612` là dùng được ngay, không cần nhập `bridge_key`: lần chạy đầu app tự tạo `bridge_key` ngẫu nhiên và lưu trong `config.json`, đồng thời tự cấp phiên đăng nhập cho panel khi mở trang. `bridge_key` vẫn là key dùng cho client OpenAI, vì mọi API quản lý `/api/*` đều yêu cầu `Authorization: Bearer <bridge_key>` khi gọi từ ngoài panel.
 
 ### Cách A — Đăng nhập bằng email + OTP (mới)
 1. Mở `http://127.0.0.1:18612`.

@@ -93,7 +93,7 @@ only — see the RE notes).
 | `GET /readyz` | Session readiness (account loaded, token fresh) |
 | `GET /v1/models` | The 7 chat models, OpenAI-shaped |
 | `POST /v1/chat/completions` | Streaming and non-streaming; requires `Authorization: Bearer <bridge_key>` |
-| `GET /`, `/proxies.html`, `/settings.html` | Local management UI (shell only; the APIs below still need the key) |
+| `GET /`, `/proxies.html`, `/settings.html` | Local management UI — opens with no key prompt; the server sets a session cookie when it serves the page (the APIs below accept that cookie, or a `Bearer <bridge_key>` from any other client) |
 | `GET/POST/PATCH/DELETE /api/accounts…` | Account pool (list/add/patch/delete/refresh/export); requires `Bearer <bridge_key>` |
 | `POST /api/auth/identify` | Email + OTP step 1: `{"email": "..."}` → `{"sessionId", "maskedTarget", "expiresAt"}`; requires `Bearer <bridge_key>` |
 | `POST /api/auth/verify` | Email + OTP step 2: `{"email", "sessionId", "code"}` (6 digits) → adds the account to the pool; requires `Bearer <bridge_key>` |
@@ -169,7 +169,9 @@ URL from the connection's `providerSpecificData`, so it must mirror the node:
   `proxies.json` at mode `600` (the bridge writes them that way).
 - The bridge key guards localhost callers; the real secret is the
   refresh-token cookie. Treat it like a password. All `/api/*` management
-  endpoints require `Authorization: Bearer <bridge_key>`, and
+  endpoints require `Authorization: Bearer <bridge_key>` from outside the
+  panel (the panel itself uses a server-set session cookie instead, so it
+  opens with no prompt), and
   `GET /api/settings` returns only a masked preview of the key, never
   the full value.
 

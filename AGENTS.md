@@ -47,9 +47,14 @@ on `127.0.0.1:18612`. In production it sits behind a router as a custom node
    threadpool and requests proceed in parallel. This bug shipped once
    (2026-11-29) and took the bridge down under member load; the fix is commit
    `56c7252`. Do not "modernize" it back.
-7. **Management APIs need the bridge key, and settings never leak it.**
-   Every `/api/*` route calls `check_key(req)`; the UI sends
-   `Authorization: Bearer <bridge_key>` (kept in `sessionStorage` only).
+7. **Management APIs need the bridge key — or the panel session cookie.**
+   Every `/api/*` route calls `check_key(req)`, which accepts
+   `Authorization: Bearer <bridge_key>` or the HttpOnly SameSite=Strict
+   `bridge_session` cookie the server sets when it serves a panel page
+   (in-memory token, fresh on every start, never written to disk). The
+   panel therefore opens with no key prompt; `/v1/*` and any other client
+   still need the Bearer key. A stored key in `localStorage` is only a
+   fallback for a stale page after a restart.
    `GET /api/settings` returns only `bridge_key_set` + a masked preview,
    and `POST /api/settings` with an empty key keeps the current key instead
    of blanking it.
@@ -134,7 +139,8 @@ on boot; the persisted rotation survives restarts. Check `/healthz` and
 - [ ] `credential.json` mtime updated after a refresh (rotation persisted)
 - [ ] `git status` shows no `config.json` / `credential.json` /
       `accounts.json` / `proxies.json` staged — ever
-- [ ] Management APIs return 401 without `Bearer <bridge_key>`; `GET
+- [ ] Management APIs return 401 without `Bearer <bridge_key>` and
+      without the panel session cookie; `GET
       /api/settings` shows only a masked preview, never the full key
 - [ ] Email + OTP: `POST /api/auth/identify` with an invalid email
       returns 400; with a real email it returns a `sessionId` and the

@@ -47,6 +47,7 @@
         <label>Gateway API key (bridge_key)</label>
         <input type="text" id="bridge-key" placeholder="Bearer key for /v1/chat/completions">
         <button class="btn-primary" onclick="saveSettings()">Save</button>
+        <button onclick="forgetKey()">Quên key đã lưu</button>
       </div>
       <div class="card">
         <b style="display:block; margin-bottom:14px">Usage notes</b>
@@ -60,14 +61,26 @@
   </div>
 
 <script>
-function bridgeKey() { return sessionStorage.getItem('bridge_key') || ''; }
+function bridgeKey() { return localStorage.getItem('bridge_key') || ''; }
+// Panel auto-login: the server sets an HttpOnly session cookie when it
+// serves this page, so no bridge_key is needed here. The stored key (if
+// any) is only a fallback. On a 401 the page is stale after a restart:
+// reload once to get a fresh cookie; only prompt if that still fails.
+let _triedReload = false;
 async function apiFetch(url, opts = {}) {
-  opts.headers = { ...(opts.headers || {}), 'Authorization': 'Bearer ' + bridgeKey() };
+  opts.headers = { ...(opts.headers || {}) };
+  const k0 = bridgeKey();
+  if (k0) opts.headers['Authorization'] = 'Bearer ' + k0;
   let res = await fetch(url, opts);
+  if (res.status === 401 && !_triedReload) {
+    _triedReload = true;
+    location.reload();
+    throw new Error('unauthorized');
+  }
   if (res.status === 401) {
-    const k = prompt('Nhập bridge_key để mở panel quản lý (chỉ lưu trong tab này):');
+    const k = prompt('Nhập bridge_key để mở panel quản lý (lưu trong trình duyệt này, không hỏi lại mỗi tab):');
     if (!k) throw new Error('unauthorized');
-    sessionStorage.setItem('bridge_key', k.trim());
+    localStorage.setItem('bridge_key', k.trim());
     opts.headers['Authorization'] = 'Bearer ' + k.trim();
     res = await fetch(url, opts);
   }
@@ -87,8 +100,13 @@ async function saveSettings() {
   const bridge_key = document.getElementById('bridge-key').value.trim();
   if (!bridge_key) return alert('Để trống để giữ key hiện tại — nhập key mới nếu muốn đổi.');
   await apiFetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ bridge_key }) });
-  sessionStorage.setItem('bridge_key', bridge_key);
+  localStorage.setItem('bridge_key', bridge_key);
   alert('Saved');
+}
+function forgetKey() {
+  localStorage.removeItem('bridge_key');
+  alert('Đã quên key đã lưu — lần mở panel sau sẽ hỏi lại.');
+  location.reload();
 }
 loadSettings();
 </script>

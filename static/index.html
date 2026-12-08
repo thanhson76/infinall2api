@@ -164,17 +164,30 @@
 let accounts = [];
 let currentFilter = 'all';
 
-// Management APIs require the bridge_key (same key as /v1/chat/completions).
-// It is kept only in sessionStorage (cleared when the tab closes) and is
-// never written to disk by the UI.
-function bridgeKey() { return sessionStorage.getItem('bridge_key') || ''; }
+// Management APIs require the bridge_key (same key as /v1/chat/completions)
+// or the server-set session cookie (see apiFetch below). The panel opens
+// without typing the key: the server sets the cookie when it serves this
+// page. A stored key in localStorage is only a fallback for a stale page.
+function bridgeKey() { return localStorage.getItem('bridge_key') || ''; }
+// Panel auto-login: the server sets an HttpOnly session cookie when it
+// serves this page, so no bridge_key is needed here. The stored key (if
+// any) is only a fallback. On a 401 the page is stale after a restart:
+// reload once to get a fresh cookie; only prompt if that still fails.
+let _triedReload = false;
 async function apiFetch(url, opts = {}) {
-  opts.headers = { ...(opts.headers || {}), 'Authorization': 'Bearer ' + bridgeKey() };
+  opts.headers = { ...(opts.headers || {}) };
+  const k0 = bridgeKey();
+  if (k0) opts.headers['Authorization'] = 'Bearer ' + k0;
   let res = await fetch(url, opts);
+  if (res.status === 401 && !_triedReload) {
+    _triedReload = true;
+    location.reload();
+    throw new Error('unauthorized');
+  }
   if (res.status === 401) {
-    const k = prompt('Nhập bridge_key để mở panel quản lý (chỉ lưu trong tab này):');
+    const k = prompt('Nhập bridge_key để mở panel quản lý (lưu trong trình duyệt này, không hỏi lại mỗi tab):');
     if (!k) throw new Error('unauthorized');
-    sessionStorage.setItem('bridge_key', k.trim());
+    localStorage.setItem('bridge_key', k.trim());
     opts.headers['Authorization'] = 'Bearer ' + k.trim();
     res = await fetch(url, opts);
   }
