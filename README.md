@@ -99,6 +99,7 @@ only — see the RE notes).
 | `POST /api/auth/verify` | Email + OTP step 2: `{"email", "sessionId", "code"}` (6 digits) → adds the account to the pool; requires `Bearer <bridge_key>` |
 | `GET/POST/DELETE /api/proxies…` | Proxy lines + `GET /api/proxies/egress`; requires `Bearer <bridge_key>` |
 | `GET/POST /api/settings` | `GET` returns only `bridge_key_set` + a masked preview, never the full key; requires `Bearer <bridge_key>` |
+| `GET /api/settings/key` | Full key on demand, for the Settings page's "Hiện key đầy đủ" button; same auth as the other `/api/*` routes |
 
 ## Add an account by email + OTP
 

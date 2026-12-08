@@ -57,7 +57,10 @@ on `127.0.0.1:18612`. In production it sits behind a router as a custom node
    fallback for a stale page after a restart.
    `GET /api/settings` returns only `bridge_key_set` + a masked preview,
    and `POST /api/settings` with an empty key keeps the current key instead
-   of blanking it.
+   of blanking it. The full key is available on demand only, via
+   `GET /api/settings/key` (same auth), for the Settings page's
+   "Hiện key đầy đủ" button — localhost only, and the panel already
+   exports refresh tokens, so this adds no new trust boundary.
 
 ## Architecture in 60 seconds
 

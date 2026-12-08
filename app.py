@@ -986,6 +986,16 @@ def api_get_settings(req: Request):
             "bridge_key_preview": _mask_key(BRIDGE_KEY),
             "port": CFG.get("port", 18612)}
 
+@app.get("/api/settings/key")
+def api_get_settings_key(req: Request):
+    # Full key, on demand only, for the Settings page ("Hiện key đầy đủ").
+    # Same auth as every other /api/* route (Bearer key or panel session
+    # cookie); localhost only, and the panel already exports refresh
+    # tokens, so showing the key here adds no new trust boundary.
+    bad = check_key(req)
+    if bad: return bad
+    return {"bridge_key": BRIDGE_KEY}
+
 @app.post("/api/settings")
 async def api_save_settings(req: Request):
     global BRIDGE_KEY

@@ -23,6 +23,10 @@
   label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
   input { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
   .btn-primary { background: var(--green-dark); border: none; color: #fff; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: 500; }
+  .btn-secondary { background: var(--card-2); border: 1px solid var(--border); color: var(--text); padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: 500; margin-left: 8px; }
+  .row { display: flex; gap: 8px; }
+  .row input { margin-bottom: 0; }
+  .row button { white-space: nowrap; margin-bottom: 14px; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--green); line-height: 1.8; }
 </style>
 </head>
@@ -44,10 +48,16 @@
     <div class="grid-2">
       <div class="card">
         <b style="display:block; margin-bottom:14px">Authentication</b>
-        <label>Gateway API key (bridge_key)</label>
+        <label>Current key (đầy đủ — dùng cho client OpenAI / router)</label>
+        <div class="row">
+          <input type="text" id="full-key" readonly value="••••••••">
+          <button class="btn-secondary" id="reveal-btn" onclick="toggleKey()">Hiện key</button>
+          <button class="btn-secondary" onclick="copyKey()">Copy</button>
+        </div>
+        <label>Gateway API key (bridge_key) — nhập key mới để đổi</label>
         <input type="text" id="bridge-key" placeholder="Bearer key for /v1/chat/completions">
         <button class="btn-primary" onclick="saveSettings()">Save</button>
-        <button onclick="forgetKey()">Quên key đã lưu</button>
+        <button class="btn-secondary" onclick="forgetKey()">Quên key đã lưu</button>
       </div>
       <div class="card">
         <b style="display:block; margin-bottom:14px">Usage notes</b>
@@ -89,12 +99,36 @@ async function apiFetch(url, opts = {}) {
 async function loadSettings() {
   const res = await apiFetch('/api/settings');
   const data = await res.json();
-  // The API never returns the full key, only a masked preview.
+  // GET /api/settings returns only a masked preview; the full key is
+  // fetched on demand by toggleKey() from /api/settings/key.
   // Leave the field blank to keep the current key.
   document.getElementById('bridge-key').value = '';
   document.getElementById('bridge-key').placeholder = data.bridge_key_preview
     ? 'Current key: ' + data.bridge_key_preview + ' (leave blank to keep)'
     : 'Bearer key for /v1/chat/completions';
+}
+let _keyShown = false;
+async function toggleKey() {
+  const input = document.getElementById('full-key');
+  const btn = document.getElementById('reveal-btn');
+  if (_keyShown) {
+    input.value = '••••••••';
+    btn.textContent = 'Hiện key';
+    _keyShown = false;
+    return;
+  }
+  const res = await apiFetch('/api/settings/key');
+  const data = await res.json();
+  input.value = data.bridge_key || '';
+  btn.textContent = 'Ẩn key';
+  _keyShown = true;
+}
+async function copyKey() {
+  if (!_keyShown) await toggleKey();
+  const input = document.getElementById('full-key');
+  input.select();
+  try { await navigator.clipboard.writeText(input.value); alert('Đã copy key.'); }
+  catch (e) { document.execCommand('copy'); alert('Đã copy key.'); }
 }
 async function saveSettings() {
   const bridge_key = document.getElementById('bridge-key').value.trim();
