@@ -56,8 +56,14 @@ every label **genuine-looking** — details in
 **Prerequisites:** Python 3.12+, an Infinall account (signup is email + OTP
 only — see the RE notes).
 
-1. **Capture the credential.** After signup, save the session cookies to
-   `credential.json` (shape: [credential.example.json](credential.example.json)).
+1. **Add an account — no manual credential file needed.** Run the bridge,
+   open the panel at `http://127.0.0.1:18612`, and use **+ Add → Email +
+   OTP** (or **Paste token**). The bridge stores the account in
+   `accounts.json` (mode `600`) and chat uses it directly — a fresh
+   folder has no `credential.json`, and that is normal: the file only
+   exists for the legacy single-account path. The old manual way still
+   works: after signup, save the session cookies to `credential.json`
+   (shape: [credential.example.json](credential.example.json)).
    `cookies` is a list; the bridge needs the entry with
    `name: "refresh_token"`. The loader also tolerates the legacy dict shape
    `{"refresh_token": "<value>"}`.

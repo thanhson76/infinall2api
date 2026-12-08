@@ -49,8 +49,37 @@ MODELS = [
 MODEL_IDS = {m for m, _ in MODELS}
 
 # ---------------- token manager ----------------
+# Chat auth uses the account pool (accounts.json) when it has accounts,
+# falling back to the legacy single credential.json. First run in a new
+# folder has neither: get_token() then raises a clear "no account yet"
+# error instead of "credential file not found", and adding an account in
+# the panel (Email + OTP or Paste token) is what creates the credential
+# — the app cannot invent a refresh_token, it only comes from a login.
 _tok_lock = threading.Lock()
-_tok = {"access": None, "exp": 0}
+_tok = {"access": None, "exp": 0, "src": None}
+_rr_idx = 0
+
+def _refresh_with_token(rt):
+    """POST /auth/refresh with a refresh_token cookie.
+    Returns (access_token, new_refresh_token_or_None)."""
+    req = urllib.request.Request(APP_API + "/auth/refresh", data=b"", method="POST",
+                                 headers={"User-Agent": UA, "Cookie": f"refresh_token={rt}"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        body = json.loads(r.read().decode())
+        setc = r.headers.get_all("Set-Cookie") or []
+    access = body["data"]["accessToken"]
+    new_rt = None
+    for c in setc:
+        if c.startswith("refresh_token="):
+            cand = c.split(";")[0].split("=", 1)[1]
+            if cand and cand != rt:
+                new_rt = cand
+    return access, new_rt
+
+def _pool_accounts():
+    # _load_json / ACCOUNTS_PATH are defined in the pool section below;
+    # get_token() is only called after the module is fully loaded.
+    return _load_json(ACCOUNTS_PATH, [])
 
 def _load_refresh():
     try:
@@ -98,25 +127,55 @@ def _jwt_exp(tok):
         return 0
 
 def get_token(force=False):
+    global _rr_idx
     with _tok_lock:
         now = time.time()
         if not force and _tok["access"] and _tok["exp"] - now > 120:
             return _tok["access"]
-        rt = _load_refresh()
-        req = urllib.request.Request(APP_API + "/auth/refresh", data=b"", method="POST",
-                                     headers={"User-Agent": UA, "Cookie": f"refresh_token={rt}"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            body = json.loads(r.read().decode())
-            setc = r.headers.get_all("Set-Cookie") or []
-        access = body["data"]["accessToken"]
-        for c in setc:
-            if c.startswith("refresh_token="):
-                new_rt = c.split(";")[0].split("=", 1)[1]
-                if new_rt and new_rt != rt:
-                    _save_refresh(new_rt)
-        _tok["access"] = access
-        _tok["exp"] = _jwt_exp(access)
+        # Force-refresh (after a 401) reuses the cached account, so one
+        # bad account does not burn the next account's token.
+        if force and _tok.get("src") and _tok["src"][0] == "pool":
+            accs = [a for a in _pool_accounts() if a.get("id") == _tok["src"][1]]
+            if accs and (accs[0].get("refresh_token") or ""):
+                rt = accs[0]["refresh_token"]
+                access, new_rt = _refresh_with_token(rt)
+                if new_rt:
+                    _update_pool_token(accs[0]["id"], new_rt)
+                _tok.update({"access": access, "exp": _jwt_exp(access), "src": ("pool", accs[0]["id"])})
+                return access
+        if os.path.exists(CRED_PATH):
+            # Legacy single-account path (credential.json still present).
+            rt = _load_refresh()
+            access, new_rt = _refresh_with_token(rt)
+            if new_rt:
+                _save_refresh(new_rt)
+            _tok.update({"access": access, "exp": _jwt_exp(access), "src": ("cred", None)})
+            return access
+        # Pool path: no credential.json (e.g. a fresh exe folder where the
+        # account was added in the panel via Email + OTP / Paste token).
+        accs = [a for a in _pool_accounts()
+                if a.get("enabled", True) and (a.get("refresh_token") or "")]
+        if not accs:
+            raise RuntimeError(
+                "no account yet - add one in the panel: / -> + Add -> "
+                "Email + OTP (or Paste token). No credential file exists "
+                f"to refresh from: {CRED_PATH}")
+        acc = accs[_rr_idx % len(accs)]
+        _rr_idx += 1
+        rt = acc["refresh_token"]
+        access, new_rt = _refresh_with_token(rt)
+        if new_rt:
+            _update_pool_token(acc["id"], new_rt)
+        _tok.update({"access": access, "exp": _jwt_exp(access), "src": ("pool", acc["id"])})
         return access
+
+def _update_pool_token(acc_id, new_rt):
+    with _pool_lock:
+        accs = _load_json(ACCOUNTS_PATH, [])
+        for a in accs:
+            if a["id"] == acc_id:
+                a["refresh_token"] = new_rt
+        _save_json(ACCOUNTS_PATH, accs)
 
 # ---------------- upstream chat ----------------
 class UpstreamError(Exception):

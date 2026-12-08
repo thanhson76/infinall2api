@@ -87,6 +87,13 @@ on `127.0.0.1:18612`. In production it sits behind a router as a custom node
     names the model that actually served
   - `GET /chat/api/models` — upstream catalog source of truth
 - Config: `config.json` → `{bridge_key, credential_path, port}`.
+  `config.json` auto-creates on first run, but `credential.json` cannot:
+  it holds a real Infinall `refresh_token`, which only comes from a login.
+  Chat auth (`get_token()`) uses the pool (`accounts.json`, round-robin
+  over enabled accounts, rotated token written back to that pool account)
+  when `credential.json` is absent, and the legacy single file when it is
+  present. A fresh folder with no account raises "no account yet - add
+  one in the panel" instead of "credential file not found".
 - Tool calls are a **prompt-level shim** (`build_tool_preamble` /
   `parse_tool_calls` in `app.py`): the upstream has NO native client-tool
   channel (a multipart `tools` field is silently ignored — probed
