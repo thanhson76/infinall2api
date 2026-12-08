@@ -7,7 +7,8 @@ touching code, config, or the production service.
 
 A single-file FastAPI bridge (`app.py`) that translates OpenAI-shaped chat
 requests into Infinall Chat's native flow (multipart POST → `run_id` → SSE
-event stream) and back. It holds **one** Infinall account session and serves
+event stream) and back. It holds an **account pool** (`accounts.json`,
+migrated once from a legacy single `credential.json`) and serves
 on `127.0.0.1:18612`. In production it sits behind a router as a custom node
 (prefix `inf`).
 
@@ -15,16 +16,18 @@ on `127.0.0.1:18612`. In production it sits behind a router as a custom node
 
 1. **Credentials never enter this repo, a log line, or a chat message.**
    `config.json` (bridge key), `credential.json` (the account's
-   `refresh_token` cookie) and `account.json` stay on the host at mode `600`,
-   gitignored. Refer to them by path only. If a task seems to require printing
-   a credential value, the task is wrong — find another way.
+   `refresh_token` cookie), `accounts.json` (the pool) and `proxies.json`
+   stay on the host at mode `600`, gitignored. Refer to them by path only.
+   If a task seems to require printing a credential value, the task is
+   wrong — find another way.
 2. **The refresh token rotates on use — persistence is sacred.** Every
    `/api/v1/auth/refresh` exchange returns a new `refresh_token` cookie and
-   the bridge writes it back to `credential.json` immediately. Never run a
-   second copy of the bridge against the same credential file, never copy an
-   old `credential.json` over a newer one, and never "test the refresh by
-   hand" outside the bridge — you can strand the account (the previous token
-   only has a short grace window).
+   the bridge writes it back immediately — to `accounts.json` for pool
+   accounts, to `credential.json` for the legacy single-account path.
+   Never run a second copy of the bridge against the same `accounts.json` /
+   `credential.json`, never copy an old file over a newer one, and never
+   "test the refresh by hand" outside the bridge — you can strand the
+   account (the previous token only has a short grace window).
 3. **Localhost only.** The service binds `127.0.0.1`. Do not change the bind,
    add CORS, or expose it publicly. Callers go through the router.
 4. **Verification standard: the served `model` field.** A model counts as
@@ -44,13 +47,32 @@ on `127.0.0.1:18612`. In production it sits behind a router as a custom node
    threadpool and requests proceed in parallel. This bug shipped once
    (2026-11-29) and took the bridge down under member load; the fix is commit
    `56c7252`. Do not "modernize" it back.
+7. **Management APIs need the bridge key, and settings never leak it.**
+   Every `/api/*` route calls `check_key(req)`; the UI sends
+   `Authorization: Bearer <bridge_key>` (kept in `sessionStorage` only).
+   `GET /api/settings` returns only `bridge_key_set` + a masked preview,
+   and `POST /api/settings` with an empty key keeps the current key instead
+   of blanking it.
 
 ## Architecture in 60 seconds
 
 - `app.py` — everything: config load, token refresh thread/lock, SSE
   translation, `/healthz`, `/readyz`, `/v1/models`,
-  `/v1/chat/completions` (stream + non-stream).
+  `/v1/chat/completions` (stream + non-stream), plus the account pool,
+  proxies and settings under `/api/*` with the `static/` UI.
+  `_load_refresh` accepts both the list shape
+  (`cookies: [{name, value, …}]`, as written by `_save_refresh` and
+  `credential.example.json`) and the legacy dict shape
+  (`cookies: {refresh_token: "<value>"}`).
 - Upstream base: `https://app.infinall.ai/api/v1`
+  - `POST /auth/identify` — `{"email"}` → `{"sessionId", "channel",
+    "maskedTarget", "expiresAt"}` (code valid 10 min)
+  - `POST /auth/verify` — `{"sessionId", "code"}` (6 digits, no `email`
+    field) → tokens; wrong code is `OTP_INVALID`, unknown/expired
+    session is `OTP_EXPIRED`. The bridge extracts the refresh token
+    from the body (`refreshToken`/`refresh_token`, any nesting) or a
+    `Set-Cookie: refresh_token=...` header, because the success shape
+    was never observed live.
   - `POST /auth/refresh` — cookie → 15-min access token (+ rotated cookie)
   - `POST /chat/api/chat` — multipart → `run_id`
   - `GET /chat/api/runs/<id>/events` — SSE; the `{"type":"model", …}` event
@@ -77,11 +99,15 @@ on `127.0.0.1:18612`. In production it sits behind a router as a custom node
 
 **Swap / add an account**
 1. Sign up (email + OTP; a fresh address per account is mandatory).
-2. Write the new `credential.json` (shape in `credential.example.json`),
-   mode `600`.
-3. Point `credential_path` at it (or run a second instance on another port
-   for a second account — one instance holds exactly one session).
-4. `GET /readyz` must report ready before routing traffic to it.
+2. Add it in the UI (`/` → **+ Add** → **Email + OTP**: send code, enter
+   the 6-digit code, verify) or via `POST /api/auth/identify` +
+   `POST /api/auth/verify` with `Bearer <bridge_key>` — it lands in
+   `accounts.json` (mode `600`). The legacy single `credential.json` is
+   only migrated once into the pool on first boot, when `accounts.json`
+   does not exist yet. Paste-token import (`POST /api/accounts`) still
+   works as before.
+3. `GET /readyz` must report ready before routing traffic to it. (A pool
+   account can also be checked with `POST /api/accounts/{id}/refresh`.)
 
 **Restart safely**
 `systemctl restart infinall-bridge` — the service re-reads `credential.json`
@@ -106,7 +132,16 @@ on boot; the persisted rotation survives restarts. Check `/healthz` and
 - [ ] One streaming call → proper OpenAI chunk stream
 - [ ] One `tools` request → `tool_calls` with `finish_reason: "tool_calls"`, and a follow-up carrying the tool result answers from it
 - [ ] `credential.json` mtime updated after a refresh (rotation persisted)
-- [ ] `git status` shows no `config.json` / `credential.json` staged — ever
+- [ ] `git status` shows no `config.json` / `credential.json` /
+      `accounts.json` / `proxies.json` staged — ever
+- [ ] Management APIs return 401 without `Bearer <bridge_key>`; `GET
+      /api/settings` shows only a masked preview, never the full key
+- [ ] Email + OTP: `POST /api/auth/identify` with an invalid email
+      returns 400; with a real email it returns a `sessionId` and the
+      code is in that inbox. `POST /api/auth/verify` with a fake
+      `sessionId` returns `OTP_EXPIRED`; with a real session and a wrong
+      code it returns `OTP_INVALID` (do not burn the 10 wrong attempts
+      on a real account just to test — one wrong probe is enough)
 
 ## Known quirks (do not "fix" these blindly)
 

@@ -78,15 +78,29 @@
   </div>
 
 <script>
+function bridgeKey() { return sessionStorage.getItem('bridge_key') || ''; }
+async function apiFetch(url, opts = {}) {
+  opts.headers = { ...(opts.headers || {}), 'Authorization': 'Bearer ' + bridgeKey() };
+  let res = await fetch(url, opts);
+  if (res.status === 401) {
+    const k = prompt('Nhập bridge_key để mở panel quản lý (chỉ lưu trong tab này):');
+    if (!k) throw new Error('unauthorized');
+    sessionStorage.setItem('bridge_key', k.trim());
+    opts.headers['Authorization'] = 'Bearer ' + k.trim();
+    res = await fetch(url, opts);
+  }
+  return res;
+}
+
 async function testEgress() {
   document.getElementById('egress-ip').textContent = 'Checking...';
-  const res = await fetch('/api/proxies/egress');
+  const res = await apiFetch('/api/proxies/egress');
   const data = await res.json();
   document.getElementById('egress-ip').textContent = data.ip ? `${data.ip} (${data.latency_ms}ms)` : (data.error || 'Unavailable');
 }
 
 async function loadProxies() {
-  const res = await fetch('/api/proxies');
+  const res = await apiFetch('/api/proxies');
   const list = await res.json();
   document.getElementById('line-count').textContent = `${list.length} lines`;
   const el = document.getElementById('proxy-list');
@@ -100,13 +114,13 @@ async function loadProxies() {
 async function addProxy() {
   const url = document.getElementById('new-proxy').value.trim();
   if (!url) return;
-  await fetch('/api/proxies', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ url }) });
+  await apiFetch('/api/proxies', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ url }) });
   document.getElementById('new-proxy').value = '';
   loadProxies();
 }
 
 async function delProxy(id) {
-  await fetch(`/api/proxies/${id}`, { method: 'DELETE' });
+  await apiFetch(`/api/proxies/${id}`, { method: 'DELETE' });
   loadProxies();
 }
 

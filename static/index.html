@@ -125,9 +125,32 @@
         <h3>Add account</h3>
         <button class="btn" style="padding:4px 10px" onclick="closeModal()">✕</button>
       </div>
-      <div class="subtitle">Paste refresh_token credentials, one per line.</div>
+      <div class="modal-tabs">
+        <button class="tab-btn active" id="tab-email" onclick="switchTab('email')">Email + OTP</button>
+        <button class="tab-btn" id="tab-paste" onclick="switchTab('paste')">Paste token</button>
+      </div>
 
-      <div id="panel-paste" style="margin-top:14px">
+      <div id="panel-email" style="margin-top:14px">
+        <div class="subtitle" style="margin-bottom:12px">Log in with your Infinall email. A 6-digit code is sent to that inbox (valid 10 minutes).</div>
+        <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px">Email</label>
+        <input type="email" id="otp-email" placeholder="you@example.com" autocomplete="email">
+        <div style="display:flex; gap:8px; justify-content:flex-end">
+          <button class="btn btn-primary" id="send-code-btn" onclick="submitIdentify()">Send code</button>
+        </div>
+        <div id="otp-step2" style="display:none; margin-top:14px">
+          <div class="mono" id="otp-sent-to" style="margin-bottom:10px"></div>
+          <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px">6-digit code</label>
+          <input type="text" id="otp-code" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code">
+          <div style="display:flex; gap:8px; justify-content:space-between">
+            <button class="btn" onclick="submitIdentify()">Resend code</button>
+            <button class="btn btn-primary" onclick="submitVerify()">Verify &amp; add account</button>
+          </div>
+          <div class="mono" id="otp-status" style="margin-top:10px"></div>
+        </div>
+      </div>
+
+      <div id="panel-paste" style="display:none; margin-top:14px">
+        <div class="subtitle" style="margin-bottom:12px">Paste refresh_token credentials, one per line.</div>
         <textarea id="paste-lines" rows="5" placeholder="Paste refresh_token values, one per line"></textarea>
         <div style="display:flex; gap:8px; justify-content:flex-end">
           <button class="btn" onclick="closeModal()">Cancel</button>
@@ -141,8 +164,25 @@
 let accounts = [];
 let currentFilter = 'all';
 
+// Management APIs require the bridge_key (same key as /v1/chat/completions).
+// It is kept only in sessionStorage (cleared when the tab closes) and is
+// never written to disk by the UI.
+function bridgeKey() { return sessionStorage.getItem('bridge_key') || ''; }
+async function apiFetch(url, opts = {}) {
+  opts.headers = { ...(opts.headers || {}), 'Authorization': 'Bearer ' + bridgeKey() };
+  let res = await fetch(url, opts);
+  if (res.status === 401) {
+    const k = prompt('Nhập bridge_key để mở panel quản lý (chỉ lưu trong tab này):');
+    if (!k) throw new Error('unauthorized');
+    sessionStorage.setItem('bridge_key', k.trim());
+    opts.headers['Authorization'] = 'Bearer ' + k.trim();
+    res = await fetch(url, opts);
+  }
+  return res;
+}
+
 async function load() {
-  const res = await fetch('/api/accounts');
+  const res = await apiFetch('/api/accounts');
   accounts = await res.json();
   render();
 }
@@ -189,38 +229,91 @@ function render() {
 }
 
 function openModal() { document.getElementById('add-modal').classList.add('open'); }
-function closeModal() { document.getElementById('add-modal').classList.remove('open'); }
+function closeModal() {
+  document.getElementById('add-modal').classList.remove('open');
+  otpSessionId = '';
+  document.getElementById('otp-step2').style.display = 'none';
+  document.getElementById('otp-status').textContent = '';
+  document.getElementById('otp-code').value = '';
+}
 function switchTab(t) {
-  document.getElementById('tab-oauth').classList.toggle('active', t === 'oauth');
+  document.getElementById('tab-email').classList.toggle('active', t === 'email');
   document.getElementById('tab-paste').classList.toggle('active', t === 'paste');
-  document.getElementById('panel-oauth').style.display = t === 'oauth' ? 'block' : 'none';
+  document.getElementById('panel-email').style.display = t === 'email' ? 'block' : 'none';
   document.getElementById('panel-paste').style.display = t === 'paste' ? 'block' : 'none';
 }
 
-async function submitOAuth() {
-  const email = document.getElementById('oauth-email').value.trim();
-  const token = document.getElementById('oauth-token').value.trim();
-  if (!token) return alert('Paste refresh_token first');
-  await fetch('/api/accounts', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: [{ email, refresh_token: token }] }) });
-  document.getElementById('oauth-token').value = '';
-  closeModal();
-  load();
+// Email + OTP login: the sessionId lives only in this variable (never in
+// the DOM). Step 1 POSTs /api/auth/identify, step 2 POSTs /api/auth/verify
+// and the server adds the returned refresh_token to the pool.
+let otpSessionId = '';
+let otpEmail = '';
+
+async function submitIdentify() {
+  const email = document.getElementById('otp-email').value.trim();
+  if (!email || !email.includes('@')) return alert('Enter a valid email first');
+  const btn = document.getElementById('send-code-btn');
+  btn.disabled = true;
+  try {
+    const res = await apiFetch('/api/auth/identify', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ email }) });
+    const data = await res.json();
+    if (!res.ok) return alert(data.error || ('Send failed: ' + res.status));
+    otpSessionId = data.sessionId;
+    otpEmail = email;
+    document.getElementById('otp-step2').style.display = 'block';
+    document.getElementById('otp-sent-to').textContent = 'Code sent to ' + (data.maskedTarget || email) + ' — valid 10 minutes.';
+    document.getElementById('otp-status').textContent = '';
+    document.getElementById('otp-code').focus();
+  } catch (e) {
+    alert('Send failed: ' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function submitVerify() {
+  const code = document.getElementById('otp-code').value.trim();
+  if (!/^\d{6}$/.test(code)) return alert('Enter the 6-digit code');
+  if (!otpSessionId) return alert('Send a code first');
+  document.getElementById('otp-status').textContent = 'Verifying…';
+  try {
+    const res = await apiFetch('/api/auth/verify', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ email: otpEmail, sessionId: otpSessionId, code }) });
+    const data = await res.json();
+    if (!res.ok) {
+      document.getElementById('otp-status').textContent = data.error || ('Verify failed: ' + res.status);
+      return;
+    }
+    closeModal();
+    load();
+    alert('Account added: ' + (data.email || otpEmail));
+  } catch (e) {
+    document.getElementById('otp-status').textContent = 'Verify failed: ' + e.message;
+  }
 }
 
 async function submitPaste() {
   const lines = document.getElementById('paste-lines').value.split('\n').map(s => s.trim()).filter(Boolean);
   if (!lines.length) return;
-  await fetch('/api/accounts', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: lines.map(t => ({ refresh_token: t })) }) });
+  await apiFetch('/api/accounts', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ items: lines.map(t => ({ refresh_token: t })) }) });
   document.getElementById('paste-lines').value = '';
   closeModal();
   load();
 }
 
-async function refreshOne(id) { await fetch(`/api/accounts/${id}/refresh`, { method: 'POST' }); load(); }
-async function refreshAll() { await fetch('/api/accounts/refresh_all', { method: 'POST' }); load(); }
-async function delOne(id) { if (!confirm('Delete account?')) return; await fetch(`/api/accounts/${id}`, { method: 'DELETE' }); load(); }
-async function toggleOne(id, enabled) { await fetch(`/api/accounts/${id}`, { method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ enabled }) }); load(); }
-function exportAccounts() { window.location.href = '/api/accounts/export'; }
+async function refreshOne(id) { await apiFetch(`/api/accounts/${id}/refresh`, { method: 'POST' }); load(); }
+async function refreshAll() { await apiFetch('/api/accounts/refresh_all', { method: 'POST' }); load(); }
+async function delOne(id) { if (!confirm('Delete account?')) return; await apiFetch(`/api/accounts/${id}`, { method: 'DELETE' }); load(); }
+async function toggleOne(id, enabled) { await apiFetch(`/api/accounts/${id}`, { method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ enabled }) }); load(); }
+async function exportAccounts() {
+  const res = await apiFetch('/api/accounts/export');
+  if (!res.ok) return alert('Export failed: ' + res.status);
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'accounts.txt';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
 
 load();
 </script>

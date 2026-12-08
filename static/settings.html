@@ -60,14 +60,34 @@
   </div>
 
 <script>
+function bridgeKey() { return sessionStorage.getItem('bridge_key') || ''; }
+async function apiFetch(url, opts = {}) {
+  opts.headers = { ...(opts.headers || {}), 'Authorization': 'Bearer ' + bridgeKey() };
+  let res = await fetch(url, opts);
+  if (res.status === 401) {
+    const k = prompt('Nhập bridge_key để mở panel quản lý (chỉ lưu trong tab này):');
+    if (!k) throw new Error('unauthorized');
+    sessionStorage.setItem('bridge_key', k.trim());
+    opts.headers['Authorization'] = 'Bearer ' + k.trim();
+    res = await fetch(url, opts);
+  }
+  return res;
+}
 async function loadSettings() {
-  const res = await fetch('/api/settings');
+  const res = await apiFetch('/api/settings');
   const data = await res.json();
-  document.getElementById('bridge-key').value = data.bridge_key || '';
+  // The API never returns the full key, only a masked preview.
+  // Leave the field blank to keep the current key.
+  document.getElementById('bridge-key').value = '';
+  document.getElementById('bridge-key').placeholder = data.bridge_key_preview
+    ? 'Current key: ' + data.bridge_key_preview + ' (leave blank to keep)'
+    : 'Bearer key for /v1/chat/completions';
 }
 async function saveSettings() {
   const bridge_key = document.getElementById('bridge-key').value.trim();
-  await fetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ bridge_key }) });
+  if (!bridge_key) return alert('Để trống để giữ key hiện tại — nhập key mới nếu muốn đổi.');
+  await apiFetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ bridge_key }) });
+  sessionStorage.setItem('bridge_key', bridge_key);
   alert('Saved');
 }
 loadSettings();

@@ -58,7 +58,9 @@ only — see the RE notes).
 
 1. **Capture the credential.** After signup, save the session cookies to
    `credential.json` (shape: [credential.example.json](credential.example.json)).
-   The only field the bridge needs is `cookies.refresh_token`.
+   `cookies` is a list; the bridge needs the entry with
+   `name: "refresh_token"`. The loader also tolerates the legacy dict shape
+   `{"refresh_token": "<value>"}`.
    `chmod 600 credential.json` — it is a live account credential.
 
 2. **Configure.**
@@ -91,6 +93,23 @@ only — see the RE notes).
 | `GET /readyz` | Session readiness (account loaded, token fresh) |
 | `GET /v1/models` | The 7 chat models, OpenAI-shaped |
 | `POST /v1/chat/completions` | Streaming and non-streaming; requires `Authorization: Bearer <bridge_key>` |
+| `GET /`, `/proxies.html`, `/settings.html` | Local management UI (shell only; the APIs below still need the key) |
+| `GET/POST/PATCH/DELETE /api/accounts…` | Account pool (list/add/patch/delete/refresh/export); requires `Bearer <bridge_key>` |
+| `POST /api/auth/identify` | Email + OTP step 1: `{"email": "..."}` → `{"sessionId", "maskedTarget", "expiresAt"}`; requires `Bearer <bridge_key>` |
+| `POST /api/auth/verify` | Email + OTP step 2: `{"email", "sessionId", "code"}` (6 digits) → adds the account to the pool; requires `Bearer <bridge_key>` |
+| `GET/POST/DELETE /api/proxies…` | Proxy lines + `GET /api/proxies/egress`; requires `Bearer <bridge_key>` |
+| `GET/POST /api/settings` | `GET` returns only `bridge_key_set` + a masked preview, never the full key; requires `Bearer <bridge_key>` |
+
+## Add an account by email + OTP
+
+In the panel (`/` → **+ Add** → **Email + OTP**): type the email, choose
+**Send code**, read the 6-digit code from that inbox (valid 10 minutes),
+type it in and choose **Verify & add account**. The bridge calls
+`POST /api/v1/auth/identify` then `POST /api/v1/auth/verify` upstream and
+stores the returned `refresh_token` in the pool (`accounts.json`, mode
+`600`). If the email is already in the pool, its token is replaced instead
+of adding a duplicate. Upstream limits: auth 10/min/IP, 10 wrong codes
+lock the screen for 30 minutes — use the newest code if you resend.
 
 ## Tool calls
 
@@ -132,8 +151,10 @@ URL from the connection's `providerSpecificData`, so it must mirror the node:
 - Black Friday promo until **2026-11-30**: all models unlimited at 0 credits
   (verified live). After that, the Free plan carries **1,000 credits/month**
   per account; per-chat prices only become visible once the promo ends.
-- One bridge instance = one Infinall account. Scale by running more accounts,
-  not by tuning this service.
+- One bridge instance holds an **account pool** (`accounts.json`): add
+  accounts in the UI or via `POST /api/accounts` to scale, instead of
+  running a second instance against the same credential — a rotating
+  `refresh_token` must have exactly one writer.
 - Upstream quirks: unknown model ids silently degrade to Opus instead of
   erroring; per-model 503 windows happen (minutes, self-healing); access
   tokens live ~15 minutes and are refreshed automatically.
@@ -141,20 +162,28 @@ URL from the connection's `providerSpecificData`, so it must mirror the node:
 ## Security
 
 - **No credentials live in this repo.** `config.json`, `credential.json`,
-  `account.json` and `*.env` are gitignored; only `*.example.json` shapes are
-  committed. If you ever see a real token in a diff, stop and rotate the
-  account session.
-- On the host, keep `config.json` and `credential.json` at mode `600`.
-- The bridge key only guards localhost callers; the real secret is the
-  refresh-token cookie. Treat it like a password.
+  `account.json`, `accounts.json`, `proxies.json` and `*.env` are gitignored;
+  only `*.example.json` shapes are committed. If you ever see a real token
+  in a diff, stop and rotate the account session.
+- On the host, keep `config.json`, `credential.json`, `accounts.json` and
+  `proxies.json` at mode `600` (the bridge writes them that way).
+- The bridge key guards localhost callers; the real secret is the
+  refresh-token cookie. Treat it like a password. All `/api/*` management
+  endpoints require `Authorization: Bearer <bridge_key>`, and
+  `GET /api/settings` returns only a masked preview of the key, never
+  the full value.
 
 ## Layout
 
 ```
-app.py                     the whole bridge (FastAPI, ~13 KB)
+app.py                     the whole bridge (FastAPI)
 config.example.json        bridge config template
 credential.example.json    account credential template
 infinall-bridge.service    production systemd unit
+static/                    management UI: index.html (account pool),
+                           proxies.html, settings.html
+AGENTS.md                  maintainer rules
+HUONG_DAN.md               Vietnamese user guide
 docs/REVERSE-ENGINEERING.md  upstream mechanics, auth flow, masking audit
 ```
 

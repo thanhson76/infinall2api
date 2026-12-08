@@ -31,8 +31,19 @@ python app.py
 
 ## 3. Thêm tài khoản vào Account Pool
 
+Lần đầu mở panel, trình duyệt sẽ hỏi `bridge_key` (chỉ lưu trong tab đang mở, đóng tab là mất) — đây là cùng key dùng cho client OpenAI, vì mọi API quản lý `/api/*` đều yêu cầu `Authorization: Bearer <bridge_key>`.
+
+### Cách A — Đăng nhập bằng email + OTP (mới)
 1. Mở `http://127.0.0.1:18612`.
-2. Bấm nút **+ Add**.
+2. Bấm nút **+ Add**, chọn tab **Email + OTP**.
+3. Nhập email, bấm **Send code**.
+4. Mở hộp thư đó, lấy mã 6 số (hết hạn sau 10 phút), nhập vào ô mã rồi bấm **Verify & add account**.
+5. Tài khoản sẽ hiện trong bảng. Nếu email đã có trong pool, token của nó sẽ được thay mới thay vì thêm trùng.
+> Lưu ý: gửi mã giới hạn 10 lần/phút/IP; nhập sai 10 lần sẽ bị khóa 30 phút. Nếu bấm gửi lại thì dùng mã mới nhất.
+
+### Cách B — Dán refresh_token
+1. Mở `http://127.0.0.1:18612`.
+2. Bấm nút **+ Add**, chọn tab **Paste token**.
 3. Dán một hoặc nhiều `refresh_token` (mỗi dòng 1 token) vào ô nhập liệu.
 4. Bấm **Import**.
 5. Có thể bấm nút **↻** ở từng dòng (hoặc **Refresh all**) để kiểm tra và làm mới trạng thái tài khoản.
@@ -42,14 +53,14 @@ python app.py
 ## 4. Proxies & Settings
 
 - **Proxies** (`/proxies.html`): Kiểm tra IP egress hiện tại và thêm/xóa proxy HTTP (`http://host:port` hoặc `http://user:pass@host:port`).
-- **Settings** (`/settings.html`): Xem hoặc đổi `bridge_key` (API key dùng cho client OpenAI).
+- **Settings** (`/settings.html`): Đổi `bridge_key` (API key dùng cho client OpenAI). Trang chỉ hiện key dạng che (vd `abcd...wxyz`), để trống ô nhập để giữ key hiện tại — không nhập gì thì key không bị xóa.
 
 ---
 
 ## 5. Kết nối với Client / Router OpenAI-compatible
 
 - **Base URL:** `http://127.0.0.1:18612/v1`
-- **API Key:** giá trị `bridge_key` trong `config.json` (hoặc xem tại trang **Settings**)
+- **API Key:** giá trị `bridge_key` trong `config.json` (trang **Settings** chỉ hiện dạng che, không hiện đủ key)
 - **Endpoints:**
   - `GET /v1/models`
   - `POST /v1/chat/completions` (hỗ trợ cả streaming, non-streaming và `tools`)

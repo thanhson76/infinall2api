@@ -14,6 +14,27 @@ Infinall is a marketing-campaign platform. One feature inside it,
 
 - Signup is **email + OTP only** — no password, no phone, no captcha, no card.
   The OTP arrives as the **subject line** of the verification email.
+- Email + OTP flow, discovered live 2026-12-08 by probing with invalid
+  data (no real OTP sent to a real mailbox):
+  `POST /api/v1/auth/identify {"email": "..."}` → 200
+  `{"success": true, "data": {"sessionId": "<uuid>", "channel": "email",
+  "maskedTarget": "p***@example.invalid", "expiresAt": "<+10 min>"}}`
+  then `POST /api/v1/auth/verify {"sessionId": "<uuid>", "code": "123456"}`
+  (code only — `email` is rejected as an unknown property).
+  Wrong code → 400 `{"message": "Invalid OTP provided",
+  "errorCode": "OTP_INVALID"}`; unknown/expired session → 400
+  `{"message": "Identify session has expired or does not exist",
+  "errorCode": "OTP_EXPIRED"}`. Auth rate limit: 10/min/IP
+  (`x-ratelimit-limit-auth: 10`); docs: code lasts 10 min, 10 wrong codes
+  lock the screen for 30 min. The success shape of verify was never
+  observed live (no real login was completed during discovery), so the
+  bridge extracts the refresh token from the response body
+  (`refreshToken`/`refresh_token`, any nesting) and from a `Set-Cookie:
+  refresh_token=...` header, the same shape `/auth/refresh` uses.
+- Also observed: `POST /api/v1/auth/login` is the password route
+  (401 `INVALID_CREDENTIALS` without a password) and
+  `POST /api/v1/auth/google` takes `{"idToken": "..."}` — neither is
+  used by the bridge.
 - Disposable-mail domains worked during the RE (a fresh address per account is
   required; the flow is fully HTTP-driven except reading the mailbox).
 - Session model: a short-lived **access token (~15 min)** plus a

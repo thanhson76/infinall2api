@@ -17,6 +17,7 @@ _CFG_PATH = os.path.join(HERE, "config.json")
 if not os.path.exists(_CFG_PATH):
     with open(_CFG_PATH, "w", encoding="utf-8") as _f:
         json.dump({"bridge_key": secrets.token_urlsafe(32), "credential_path": os.path.join(HERE, "credential.json"), "port": 18612}, _f, indent=2)
+    os.chmod(_CFG_PATH, 0o600)
 CFG = json.load(open(_CFG_PATH, encoding="utf-8"))
 BRIDGE_KEY = CFG.get("bridge_key", "")
 CRED_PATH = CFG.get("credential_path", os.path.expanduser("~/dahl/infinall/credential.json"))
@@ -39,10 +40,30 @@ _tok_lock = threading.Lock()
 _tok = {"access": None, "exp": 0}
 
 def _load_refresh():
-    cred = json.load(open(CRED_PATH))
-    for c in cred.get("cookies", []):
-        if c.get("name") == "refresh_token":
-            return c["value"]
+    try:
+        cred = json.load(open(CRED_PATH))
+    except FileNotFoundError:
+        raise RuntimeError(f"credential file not found: {CRED_PATH}")
+    if not isinstance(cred, dict):
+        raise RuntimeError("credential file must contain a JSON object")
+    cookies = cred.get("cookies", [])
+    if isinstance(cookies, dict):
+        # Legacy / example shape: {"refresh_token": "<value>"}
+        # (also tolerates {"refresh_token": {"value": "<value>"}})
+        v = cookies.get("refresh_token")
+        if isinstance(v, dict):
+            v = v.get("value")
+        if isinstance(v, str) and v:
+            return v
+    elif isinstance(cookies, list):
+        for c in cookies:
+            if isinstance(c, dict) and c.get("name") == "refresh_token":
+                v = c.get("value")
+                if isinstance(v, str) and v:
+                    return v
+    # Top-level fallback: {"refresh_token": "<value>"}
+    if isinstance(cred.get("refresh_token"), str) and cred["refresh_token"]:
+        return cred["refresh_token"]
     raise RuntimeError("no refresh_token in credential file")
 
 def _save_refresh(value):
@@ -348,6 +369,14 @@ def check_key(req: Request):
             return JSONResponse({"error": {"message": "invalid bridge key", "type": "auth_error"}}, status_code=401)
     return None
 
+def _mask_key(key):
+    # Never return the full bridge_key over an API: only a preview.
+    if not key:
+        return ""
+    if len(key) <= 8:
+        return "***"
+    return key[:4] + "..." + key[-4:]
+
 @app.get("/healthz")
 def healthz():
     return {"status": "ok"}
@@ -509,6 +538,8 @@ def _save_json(path, data):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
+    # accounts.json / proxies.json / config.json all hold secrets.
+    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
 def _init_pool_from_cred():
@@ -533,6 +564,205 @@ def _init_pool_from_cred():
 
 _init_pool_from_cred()
 
+# ---------------- email + OTP login (Infinall identify / verify) ----------------
+# Discovered live 2026-12-08 by probing the NestJS API with invalid data
+# (no real OTP was sent to a real mailbox; the probe used example.invalid):
+#   POST /api/v1/auth/identify {"email": "..."}
+#     -> 200 {"success": true, "data": {"sessionId": "<uuid>",
+#          "channel": "email", "maskedTarget": "p***@example.invalid",
+#          "expiresAt": "<ISO, +10 min>"}}
+#   POST /api/v1/auth/verify {"sessionId": "<uuid>", "code": "123456"}
+#     -> 400 {"message": "Invalid OTP provided", "errorCode": "OTP_INVALID"}
+#     -> 400 {"message": "Identify session has expired or does not exist",
+#              "errorCode": "OTP_EXPIRED"}
+#     -> success: tokens in the response body and/or a Set-Cookie
+#        refresh_token (same shape as /auth/refresh, which returns
+#        data.accessToken + a rotated refresh_token cookie). The exact
+#        success field names were never observed live — no real login was
+#        completed during discovery — so _extract_token() searches the
+#        body recursively and the Set-Cookie headers for every plausible
+#        name instead of assuming one shape.
+# Rate limits observed: auth 10/min/IP (x-ratelimit-limit-auth: 10);
+# docs: code lasts 10 min, 10 wrong codes lock the screen for 30 min.
+
+def _upstream_post(path, body, timeout=30):
+    """POST JSON to the Infinall API. Returns (status, parsed, raw, cookies).
+
+    parsed is the decoded JSON object (or None), raw is the response text
+    (truncated), cookies is the list of Set-Cookie header values.
+    HTTP errors are returned, not raised, so the caller can forward the
+    upstream message/errorCode. A connection that closes without any
+    response is retried once — the upstream does this intermittently.
+    """
+    payload = json.dumps(body).encode()
+    for attempt in range(2):
+        req = urllib.request.Request(
+            APP_API + path, data=payload, method="POST",
+            headers={"User-Agent": UA, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = r.read().decode("utf-8", "replace")
+                cookies = r.headers.get_all("Set-Cookie") or []
+                try:
+                    parsed = json.loads(raw)
+                except Exception:
+                    parsed = None
+                return r.status, parsed, raw[:800], cookies
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8", "replace")
+            cookies = []
+            try:
+                cookies = e.headers.get_all("Set-Cookie") or []
+            except Exception:
+                pass
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = None
+            return e.code, parsed, raw[:800], cookies
+        except Exception:
+            if attempt == 0:
+                time.sleep(1)
+                continue
+            return 0, None, "upstream connection failed", []
+    return 0, None, "upstream connection failed", []
+
+def _upstream_message(parsed, raw, status):
+    if isinstance(parsed, dict):
+        msg = parsed.get("message")
+        if isinstance(msg, list):
+            msg = "; ".join(str(m) for m in msg)
+        if isinstance(msg, str) and msg:
+            return msg, parsed.get("errorCode")
+    return (raw or f"upstream error {status}")[:300], None
+
+def _find_token(obj, names):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in names and isinstance(v, str) and v:
+                return v
+            found = _find_token(v, names)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for v in obj:
+            found = _find_token(v, names)
+            if found:
+                return found
+    return None
+
+def _extract_refresh_token(parsed, cookies):
+    for c in cookies or []:
+        if c.startswith("refresh_token="):
+            v = c.split(";", 1)[0].split("=", 1)[1]
+            if v:
+                return v
+    if isinstance(parsed, dict):
+        data = parsed.get("data") if isinstance(parsed.get("data"), dict) else parsed
+        return _find_token(data, {"refreshToken", "refresh_token"})
+    return None
+
+def _extract_user_email(parsed, fallback):
+    if isinstance(parsed, dict):
+        data = parsed.get("data") if isinstance(parsed.get("data"), dict) else parsed
+        for key in ("email", "userEmail"):
+            if isinstance(data.get(key), str) and data[key]:
+                return data[key]
+        user = data.get("user")
+        if isinstance(user, dict) and isinstance(user.get("email"), str):
+            return user["email"]
+    return fallback
+
+def _valid_email(email):
+    if not isinstance(email, str) or not email or len(email) > 254 or " " in email:
+        return False
+    local, sep, domain = email.partition("@")
+    return bool(sep) and bool(local) and "." in domain and len(domain) >= 3
+
+@app.post("/api/auth/identify")
+async def api_auth_identify(req: Request):
+    bad = check_key(req)
+    if bad: return bad
+    try:
+        body = await req.json()
+    except Exception:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+    email = (body.get("email") or "").strip()
+    if not _valid_email(email):
+        return JSONResponse({"error": "a valid email address is required"}, status_code=400)
+    status, parsed, raw, _cookies = _upstream_post("/auth/identify", {"email": email})
+    if status == 0:
+        return JSONResponse({"error": raw, "errorCode": "UPSTREAM_UNREACHABLE"}, status_code=502)
+    if status != 200:
+        msg, code = _upstream_message(parsed, raw, status)
+        return JSONResponse({"error": msg, "errorCode": code},
+                            status_code=status if 400 <= status < 600 else 502)
+    data = parsed.get("data") if isinstance(parsed, dict) and isinstance(parsed.get("data"), dict) else parsed
+    session_id = data.get("sessionId") if isinstance(data, dict) else None
+    if not session_id:
+        return JSONResponse({"error": "upstream identify succeeded but returned no sessionId",
+                             "errorCode": "NO_SESSION_ID"}, status_code=502)
+    return {"ok": True, "sessionId": session_id,
+            "channel": data.get("channel", "email"),
+            "maskedTarget": data.get("maskedTarget"),
+            "expiresAt": data.get("expiresAt")}
+
+@app.post("/api/auth/verify")
+async def api_auth_verify(req: Request):
+    bad = check_key(req)
+    if bad: return bad
+    try:
+        body = await req.json()
+    except Exception:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+    email = (body.get("email") or "").strip()
+    session_id = (body.get("sessionId") or "").strip()
+    code = (body.get("code") or "").strip().replace(" ", "")
+    if not _valid_email(email):
+        return JSONResponse({"error": "a valid email address is required"}, status_code=400)
+    try:
+        uuid.UUID(session_id)
+    except Exception:
+        return JSONResponse({"error": "sessionId must be a valid UUID"}, status_code=400)
+    if len(code) != 6 or not code.isdigit():
+        return JSONResponse({"error": "code must be exactly 6 digits"}, status_code=400)
+    status, parsed, raw, cookies = _upstream_post(
+        "/auth/verify", {"sessionId": session_id, "code": code})
+    if status == 0:
+        return JSONResponse({"error": raw, "errorCode": "UPSTREAM_UNREACHABLE"}, status_code=502)
+    if status != 200:
+        msg, err_code = _upstream_message(parsed, raw, status)
+        return JSONResponse({"error": msg, "errorCode": err_code},
+                            status_code=status if 400 <= status < 600 else 502)
+    refresh_token = _extract_refresh_token(parsed, cookies)
+    if not refresh_token:
+        keys = []
+        if isinstance(parsed, dict):
+            data = parsed.get("data") if isinstance(parsed.get("data"), dict) else parsed
+            if isinstance(data, dict):
+                keys = sorted(str(k) for k in data.keys())
+        return JSONResponse(
+            {"error": "verify succeeded but upstream returned no refresh_token",
+             "errorCode": "NO_REFRESH_TOKEN", "data_keys": keys}, status_code=502)
+    account_email = _extract_user_email(parsed, email)
+    with _pool_lock:
+        accs = _load_json(ACCOUNTS_PATH, [])
+        existing = next((a for a in accs
+                         if (a.get("email") or "").lower() == account_email.lower()), None)
+        if existing:
+            existing["refresh_token"] = refresh_token
+            existing["status"] = "active"
+            existing["strikes"] = 0
+            existing["enabled"] = True
+            acc_id = existing["id"]
+        else:
+            acc_id = uuid.uuid4().hex[:8]
+            accs.append({"id": acc_id, "email": account_email,
+                         "refresh_token": refresh_token, "status": "active",
+                         "strikes": 0, "proxy_id": None, "enabled": True})
+        _save_json(ACCOUNTS_PATH, accs)
+    return {"ok": True, "id": acc_id, "email": account_email}
+
 @app.get("/")
 def ui_index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
@@ -546,7 +776,9 @@ def ui_settings():
     return FileResponse(os.path.join(STATIC_DIR, "settings.html"))
 
 @app.get("/api/accounts")
-def api_list_accounts():
+def api_list_accounts(req: Request):
+    bad = check_key(req)
+    if bad: return bad
     with _pool_lock:
         accs = _load_json(ACCOUNTS_PATH, [])
     out = []
@@ -565,6 +797,8 @@ def api_list_accounts():
 
 @app.post("/api/accounts")
 async def api_add_accounts(req: Request):
+    bad = check_key(req)
+    if bad: return bad
     body = await req.json()
     items = body.get("items", [])
     with _pool_lock:
@@ -587,6 +821,8 @@ async def api_add_accounts(req: Request):
 
 @app.patch("/api/accounts/{acc_id}")
 async def api_patch_account(acc_id: str, req: Request):
+    bad = check_key(req)
+    if bad: return bad
     body = await req.json()
     with _pool_lock:
         accs = _load_json(ACCOUNTS_PATH, [])
@@ -600,20 +836,24 @@ async def api_patch_account(acc_id: str, req: Request):
     return {"ok": True}
 
 @app.delete("/api/accounts/{acc_id}")
-def api_delete_account(acc_id: str):
+def api_delete_account(acc_id: str, req: Request):
+    bad = check_key(req)
+    if bad: return bad
     with _pool_lock:
         accs = [a for a in _load_json(ACCOUNTS_PATH, []) if a["id"] != acc_id]
         _save_json(ACCOUNTS_PATH, accs)
     return {"ok": True}
 
-@app.post("/api/accounts/{acc_id}/refresh")
-def api_refresh_account(acc_id: str):
+def _do_refresh_account(acc_id: str):
+    """Refresh one pool account. Returns (ok, payload, status_code)."""
     with _pool_lock:
         accs = _load_json(ACCOUNTS_PATH, [])
         target = next((a for a in accs if a["id"] == acc_id), None)
         if not target:
-            return JSONResponse({"error": "not found"}, status_code=404)
-        rt = target["refresh_token"]
+            return False, {"error": "not found"}, 404
+        rt = target.get("refresh_token") or ""
+        if not rt:
+            return False, {"ok": False, "error": "no refresh_token"}, 400
     try:
         r_req = urllib.request.Request(APP_API + "/auth/refresh", data=b"", method="POST",
                                        headers={"User-Agent": UA, "Cookie": f"refresh_token={rt}"})
@@ -633,7 +873,7 @@ def api_refresh_account(acc_id: str):
                     a["status"] = "active"
                     a["strikes"] = 0
             _save_json(ACCOUNTS_PATH, accs)
-        return {"ok": True, "status": "active"}
+        return True, {"ok": True, "status": "active"}, 200
     except Exception as e:
         with _pool_lock:
             accs = _load_json(ACCOUNTS_PATH, [])
@@ -642,18 +882,31 @@ def api_refresh_account(acc_id: str):
                     a["status"] = "expired"
                     a["strikes"] = a.get("strikes", 0) + 1
             _save_json(ACCOUNTS_PATH, accs)
-        return JSONResponse({"ok": False, "error": str(e)[:200]}, status_code=400)
+        return False, {"ok": False, "error": str(e)[:200]}, 400
+
+@app.post("/api/accounts/{acc_id}/refresh")
+def api_refresh_account(acc_id: str, req: Request):
+    bad = check_key(req)
+    if bad: return bad
+    ok, payload, status = _do_refresh_account(acc_id)
+    if ok:
+        return payload
+    return JSONResponse(payload, status_code=status)
 
 @app.post("/api/accounts/refresh_all")
-def api_refresh_all():
+def api_refresh_all(req: Request):
+    bad = check_key(req)
+    if bad: return bad
     with _pool_lock:
         ids = [a["id"] for a in _load_json(ACCOUNTS_PATH, []) if a.get("enabled", True)]
     for aid in ids:
-        api_refresh_account(aid)
+        _do_refresh_account(aid)
     return {"ok": True}
 
 @app.get("/api/accounts/export")
-def api_export_accounts():
+def api_export_accounts(req: Request):
+    bad = check_key(req)
+    if bad: return bad
     with _pool_lock:
         accs = _load_json(ACCOUNTS_PATH, [])
     txt = "\n".join(a.get("refresh_token", "") for a in accs if a.get("refresh_token"))
@@ -661,11 +914,15 @@ def api_export_accounts():
                     headers={"Content-Disposition": "attachment; filename=accounts.txt"})
 
 @app.get("/api/proxies")
-def api_list_proxies():
+def api_list_proxies(req: Request):
+    bad = check_key(req)
+    if bad: return bad
     return _load_json(PROXIES_PATH, [])
 
 @app.post("/api/proxies")
 async def api_add_proxy(req: Request):
+    bad = check_key(req)
+    if bad: return bad
     body = await req.json()
     url = (body.get("url") or "").strip()
     if not url:
@@ -676,13 +933,17 @@ async def api_add_proxy(req: Request):
     return {"ok": True}
 
 @app.delete("/api/proxies/{pid}")
-def api_del_proxy(pid: str):
+def api_del_proxy(pid: str, req: Request):
+    bad = check_key(req)
+    if bad: return bad
     proxies = [p for p in _load_json(PROXIES_PATH, []) if p["id"] != pid]
     _save_json(PROXIES_PATH, proxies)
     return {"ok": True}
 
 @app.get("/api/proxies/egress")
-def api_proxy_egress():
+def api_proxy_egress(req: Request):
+    bad = check_key(req)
+    if bad: return bad
     t0 = time.time()
     try:
         with urllib.request.urlopen("https://api.ipify.org?format=json", timeout=8) as r:
@@ -692,15 +953,28 @@ def api_proxy_egress():
         return {"error": str(e)[:120]}
 
 @app.get("/api/settings")
-def api_get_settings():
-    return {"bridge_key": BRIDGE_KEY, "port": CFG.get("port", 18612)}
+def api_get_settings(req: Request):
+    bad = check_key(req)
+    if bad: return bad
+    # Never return the full bridge_key: the UI only needs to know it is
+    # set, plus a preview to confirm which key is active.
+    return {"bridge_key_set": bool(BRIDGE_KEY),
+            "bridge_key_preview": _mask_key(BRIDGE_KEY),
+            "port": CFG.get("port", 18612)}
 
 @app.post("/api/settings")
 async def api_save_settings(req: Request):
     global BRIDGE_KEY
+    bad = check_key(req)
+    if bad: return bad
     body = await req.json()
     if "bridge_key" in body:
-        BRIDGE_KEY = body["bridge_key"].strip()
+        new_key = (body.get("bridge_key") or "").strip()
+        if not new_key:
+            # Empty means "keep the current key" (UI sends blank when the
+            # user only wants to view settings). Never blank the key.
+            return {"ok": True, "kept_current": True}
+        BRIDGE_KEY = new_key
         CFG["bridge_key"] = BRIDGE_KEY
         _save_json(os.path.join(HERE, "config.json"), CFG)
     return {"ok": True}
